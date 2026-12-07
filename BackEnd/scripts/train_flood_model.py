@@ -252,6 +252,28 @@ def train_and_evaluate() -> None:
     size_bytes = MODEL_PATH.stat().st_size
     size_mb = round(size_bytes / (1024 * 1024), 4)
 
+    # Exporta também pesos em JSON puro para ambientes serverless leves (ex.: Vercel sem scipy/sklearn)
+    weights_path = MODELS_DIR / "model_weights.json"
+    if best_name == "LogisticRegression" and hasattr(final_model, "calibrated_classifiers_"):
+        folds_payload = []
+        for cal_clf in final_model.calibrated_classifiers_:
+            est = cal_clf.estimator
+            scaler = est.named_steps["scaler"]
+            clf = est.named_steps["clf"]
+            cal = cal_clf.calibrators[0]
+            folds_payload.append({
+                "mean": [float(v) for v in scaler.mean_],
+                "scale": [float(v) for v in scaler.scale_],
+                "coef": [float(v) for v in clf.coef_[0]],
+                "intercept": float(clf.intercept_[0]),
+                "platt_a": float(cal.a_),
+                "platt_b": float(cal.b_),
+            })
+        with weights_path.open("w", encoding="utf-8") as f:
+            json.dump({"model_name": best_name, "features": FEATURE_COLS, "folds": folds_payload}, f, indent=2)
+    elif weights_path.exists():
+        weights_path.unlink()
+
     metrics_payload = {
         "modelo": best_name,
         "threshold_calibrado": float(best_thr),

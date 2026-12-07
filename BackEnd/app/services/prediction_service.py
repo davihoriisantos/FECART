@@ -2,12 +2,21 @@
 
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 from typing import Any, Optional
 import time
 
-import joblib
-import numpy as np
+try:
+    import joblib
+except ImportError:
+    joblib = None
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
 import requests
 
 from sqlalchemy.orm import Session
@@ -17,8 +26,10 @@ from ..models.zone import RiskZone
 
 _MODELS_ML_DIR = Path(__file__).resolve().parent.parent / "models_ml"
 _MODEL_PATH = _MODELS_ML_DIR / "flood_model.joblib"
+_WEIGHTS_PATH = _MODELS_ML_DIR / "model_weights.json"
 _METRICS_PATH = _MODELS_ML_DIR / "model_metrics.json"
 _ml_bundle: Optional[dict[str, Any]] = None
+_ml_weights: Optional[dict[str, Any]] = None
 _ml_load_attempted: bool = False
 
 
@@ -27,7 +38,7 @@ def _get_ml_bundle() -> Optional[dict[str, Any]]:
     global _ml_bundle, _ml_load_attempted
     if _ml_bundle is not None:
         return _ml_bundle
-    if _ml_load_attempted:
+    if _ml_load_attempted or joblib is None:
         return None
     _ml_load_attempted = True
     try:
@@ -40,11 +51,51 @@ def _get_ml_bundle() -> Optional[dict[str, Any]]:
     return _ml_bundle
 
 
+def _get_ml_weights() -> Optional[dict[str, Any]]:
+    """Carrega pesos leves em JSON puro (fallback serverless sem numpy/scikit-learn)."""
+    global _ml_weights
+    if _ml_weights is not None:
+        return _ml_weights
+    try:
+        if _WEIGHTS_PATH.exists():
+            with _WEIGHTS_PATH.open("r", encoding="utf-8") as f:
+                _ml_weights = json.load(f)
+    except Exception:
+        _ml_weights = None
+    return _ml_weights
+
+
 def reset_ml_cache() -> None:
     """Reinicia o cache singleton do modelo (útil para testes)."""
-    global _ml_bundle, _ml_load_attempted
+    global _ml_bundle, _ml_weights, _ml_load_attempted
     _ml_bundle = None
+    _ml_weights = None
     _ml_load_attempted = False
+
+
+def _sigmoid(x: float) -> float:
+    if x >= 0:
+        z = math.exp(-x)
+        return 1.0 / (1.0 + z)
+    z = math.exp(x)
+    return z / (1.0 + z)
+
+
+def _predict_pure_python_weights(vec: list[float]) -> Optional[tuple[float, str]]:
+    weights = _get_ml_weights()
+    if not weights or not weights.get("folds"):
+        return None
+    probs = []
+    for fold in weights["folds"]:
+        z = fold["intercept"]
+        for x, m, s, c in zip(vec, fold["mean"], fold["scale"], fold["coef"]):
+            z += ((x - m) / (s or 1.0)) * c
+        # CalibratedClassifierCV (Platt sigmoid): P(y=1|f) = 1 / (1 + exp(a*f + b))
+        df = z
+        p = 1.0 / (1.0 + math.exp(max(-60.0, min(60.0, fold["platt_a"] * df + fold["platt_b"]))))
+        probs.append(p)
+    avg_prob = sum(probs) / len(probs) * 100.0
+    return avg_prob, str(weights.get("model_name", "LogisticRegression"))
 
 
 def get_ml_model_metrics() -> Optional[dict[str, Any]]:
@@ -65,11 +116,8 @@ def predict_ml_flood_probability(
     altitude_m: float,
     historico_defesa_civil: float,
 ) -> Optional[tuple[float, str]]:
-    """Executa inferência ML (0-100%) e retorna (probabilidade, nome_modelo) ou None."""
-    bundle = _get_ml_bundle()
-    if not bundle:
-        return None
-    features = np.array([[
+    """Executa inferência ML (0-100%) via .joblib ou pesos JSON leves (serverless)."""
+    vec = [
         float(chuva_atual_mm_h),
         float(chuva_acumulada_3h_mm),
         float(chuva_acumulada_24h_mm),
@@ -77,9 +125,13 @@ def predict_ml_flood_probability(
         float(distancia_rio_m),
         float(altitude_m),
         float(historico_defesa_civil),
-    ]], dtype=np.float32)
-    prob = float(bundle["model"].predict_proba(features)[0][1]) * 100.0
-    return prob, str(bundle.get("model_name", "scikit-learn"))
+    ]
+    bundle = _get_ml_bundle()
+    if bundle and np is not None:
+        features = np.array([vec], dtype=np.float32)
+        prob = float(bundle["model"].predict_proba(features)[0][1]) * 100.0
+        return prob, str(bundle.get("model_name", "scikit-learn"))
+    return _predict_pure_python_weights(vec)
 
 
 _weather_cache: dict[str, dict] = {}

@@ -2,6 +2,7 @@
   "modelo": "LogisticRegression",
   "threshold_calibrado": 0.21,
   "validacao": "Temporal Out-of-Time (Treino: 2022-2024 | Teste: 2025)",
+  "ano_teste": 2025,
   "dataset_total_linhas": 93585,
   "treino_linhas": 72033,
   "teste_linhas": 21552,
@@ -39,6 +40,6 @@
     "distancia_rio_m": 1.89
   },
   "artefato_mb": 0.0019,
-  "latencia_inferencia_ms": 2.713,
-  "treinado_em": "2026-12-07T19:46:12.929743+00:00"
+  "latencia_inferencia_ms": 2.329,
+  "treinado_em": "2026-12-07T20:41:13.923477+00:00"
 }

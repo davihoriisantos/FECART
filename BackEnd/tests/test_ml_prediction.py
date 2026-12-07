@@ -72,7 +72,10 @@ def test_severe_storm_in_floodplain_triggers_high_or_critical_risk():
 def test_fallback_when_model_file_missing():
     prediction_service.reset_ml_cache()
     missing_path = Path(tempfile.gettempdir()) / "nonexistent_flood_model.joblib"
-    with patch.object(prediction_service, "_MODEL_PATH", missing_path):
+    missing_weights = Path(tempfile.gettempdir()) / "nonexistent_weights.json"
+    with patch.object(prediction_service, "_MODEL_PATH", missing_path), patch.object(
+        prediction_service, "_WEIGHTS_PATH", missing_weights
+    ):
         result = prediction_service.calculate_predictive_risk(
             rain_factor=80.0,
             river_factor=70.0,
