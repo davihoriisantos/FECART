@@ -1686,6 +1686,36 @@ async function analyzePoint(lat, lon, nome, bairro = "São Paulo - SP", alt = nu
     // 3. Processar Série Temporal e Calcular Risco Preditivo com os 4 Pilares Geográficos
     const analysis = processRiskAnalysis(weatherData, realAlt, lat, lon);
 
+    // 3b. Refinar risco atual com a IA treinada no backend (/api/dashboard/predict)
+    if (!analysis.securityOverride?.active) {
+        try {
+            const riverInfoMl = typeof getMinDistanceToRivers === 'function' ? getMinDistanceToRivers(lat, lon) : { dist: 500 };
+            const chronicInfoMl = typeof checkChronicFloodZone === 'function' ? checkChronicFloodZone(lat, lon) : null;
+            const mlRes = await fetch('/api/dashboard/predict', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: AbortSignal.timeout(1500),
+                body: JSON.stringify({
+                    current_rain_mm_h: Number(analysis.currentRain || 0),
+                    accumulated_24h_mm: Number(analysis.acc24h || 0),
+                    chuva_3h_mm: Number(analysis.forecastRainTotal || 0),
+                    nivel_rio_pct: currentRiverTelemetry?.percentual_ocupacao ?? null,
+                    distancia_rio_m: Number(riverInfoMl?.dist ?? 500),
+                    altitude_m: Number(realAlt || 730),
+                    historical_factor: Number(chronicInfoMl?.probBase ?? 40),
+                }),
+            });
+            if (mlRes.ok) {
+                const mlData = await mlRes.json();
+                if (typeof mlData.probabilidade === 'number') {
+                    analysis.currentRisk = Math.round(mlData.probabilidade);
+                    analysis.mlMotor = mlData.motor;
+                    analysis.mlModel = mlData.modelo_ml;
+                }
+            }
+        } catch (_) {}
+    }
+
     // 4. Atualizar os Cards e Métricas da UI
     updateUIWithAnalysis(analysis, realAlt, lat, lon);
 

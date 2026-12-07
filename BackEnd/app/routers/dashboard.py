@@ -1,12 +1,19 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case
 from datetime import datetime, timezone
+from typing import Optional
 from ..database import get_db
 from ..models.sensor import Sensor
 from ..models.alert import Alert
 from ..models.zone import RiskZone
-from ..services.prediction_service import fetch_open_meteo_forecast, fetch_nowcast_weather
+from ..services.prediction_service import (
+    fetch_open_meteo_forecast,
+    fetch_nowcast_weather,
+    get_ml_model_metrics,
+    calculate_predictive_risk,
+)
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -77,3 +84,51 @@ def get_live_weather(lat: float = -23.5505, lon: float = -46.6333):
 def get_nowcast_weather(lat: float = -23.5505, lon: float = -46.6333):
     """Retorna clima em tempo real (Nowcasting) para cards de temperatura, condição, umidade, vento e chuva agora."""
     return fetch_nowcast_weather(lat, lon)
+
+
+class PredictRiskRequest(BaseModel):
+    current_rain_mm_h: float = 0.0
+    accumulated_24h_mm: float = 0.0
+    chuva_3h_mm: Optional[float] = None
+    nivel_rio_pct: Optional[float] = None
+    distancia_rio_m: float = 500.0
+    altitude_m: float = 730.0
+    historical_factor: float = 40.0
+    rain_factor: Optional[float] = None
+    river_factor: Optional[float] = None
+    terrain_factor: float = 50.0
+
+
+@router.post("/predict")
+def predict_point_risk(payload: PredictRiskRequest):
+    """Executa inferência híbrida (ML scikit-learn + trava física) para um ponto do mapa."""
+    rain_f = payload.rain_factor if payload.rain_factor is not None else min(
+        100.0, (payload.current_rain_mm_h / 25.0) * 60.0 + (payload.accumulated_24h_mm / 60.0) * 40.0
+    )
+    river_f = payload.river_factor if payload.river_factor is not None else (
+        payload.nivel_rio_pct if payload.nivel_rio_pct is not None else 35.0
+    )
+    return calculate_predictive_risk(
+        rain_factor=rain_f,
+        river_factor=river_f,
+        terrain_factor=payload.terrain_factor,
+        historical_factor=payload.historical_factor,
+        current_rain_mm_h=payload.current_rain_mm_h,
+        accumulated_24h_mm=payload.accumulated_24h_mm,
+        chuva_3h_mm=payload.chuva_3h_mm,
+        nivel_rio_pct=payload.nivel_rio_pct,
+        distancia_rio_m=payload.distancia_rio_m,
+        altitude_m=payload.altitude_m,
+    )
+
+
+@router.get("/model-metrics")
+def get_model_metrics():
+    """Retorna métricas reais de validação do modelo de Machine Learning treinado."""
+    metrics = get_ml_model_metrics()
+    if metrics is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Métricas do modelo ML não encontradas. Execute train_flood_model.py.",
+        )
+    return metrics

@@ -12,4 +12,7 @@ email-validator>=2.0.0
 supabase>=2.0.0
 shapely>=2.0.0
 pyproj>=3.6.0
+numpy>=1.26.0
+scikit-learn>=1.5.0
+joblib>=1.4.0
 pytest>=8.0.0

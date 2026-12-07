@@ -80,12 +80,13 @@
 
             <div id="om-alert-banner"></div>
 
-            <!-- Botões de Demonstração FECART no Dashboard -->
-            <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--glass-border);">
-                <div style="font-size: 14px; font-weight: 700; color: #FFFFFF; margin-bottom: 12px;">
-                    🧪 Botões de Demonstração FECART:
-                </div>
-                <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <!-- Botões de Demonstração FECART no Dashboard (Recolhido por padrão) -->
+            <details style="margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--glass-border);">
+                <summary style="font-size: 13px; font-weight: 700; color: var(--text-muted); cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between;">
+                    <span>🧪 Modo Demonstração (Simular Cenários)</span>
+                    <span style="font-size: 11px;">▾</span>
+                </summary>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px;">
                     <button type="button" onclick="simularCenario(3.5, 'Dia Ensolarado', 28, 10)" class="btn" style="background: rgba(16, 185, 129, 0.2); border: 1px solid rgba(16, 185, 129, 0.5); color: #6EE7B7; padding: 8px 16px; font-size: 13px;">
                         ☀️ Simular Dia Ensolarado (<10mm)
                     </button>
@@ -99,7 +100,7 @@
                         🔄 Dados Reais
                     </button>
                 </div>
-            </div>
+            </details>
         </div>
 
         <div class="grid grid-4" style="margin-bottom: 32px;">

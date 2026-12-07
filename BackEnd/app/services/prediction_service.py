@@ -1,15 +1,85 @@
-"""Motor determinístico de risco de enchente do FloodGuard AI."""
+"""Motor híbrido de risco de enchente do FloodGuard AI (ML scikit-learn + trava física)."""
 
 from datetime import datetime, timezone
-from typing import Optional
+import json
+from pathlib import Path
+from typing import Any, Optional
 import time
 
+import joblib
+import numpy as np
 import requests
 
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models.zone import RiskZone
+
+_MODELS_ML_DIR = Path(__file__).resolve().parent.parent / "models_ml"
+_MODEL_PATH = _MODELS_ML_DIR / "flood_model.joblib"
+_METRICS_PATH = _MODELS_ML_DIR / "model_metrics.json"
+_ml_bundle: Optional[dict[str, Any]] = None
+_ml_load_attempted: bool = False
+
+
+def _get_ml_bundle() -> Optional[dict[str, Any]]:
+    """Carrega o modelo ML treinado (.joblib) em padrão singleton/lazy-loading."""
+    global _ml_bundle, _ml_load_attempted
+    if _ml_bundle is not None:
+        return _ml_bundle
+    if _ml_load_attempted:
+        return None
+    _ml_load_attempted = True
+    try:
+        if _MODEL_PATH.exists():
+            loaded = joblib.load(_MODEL_PATH)
+            if isinstance(loaded, dict) and "model" in loaded:
+                _ml_bundle = loaded
+    except Exception:
+        _ml_bundle = None
+    return _ml_bundle
+
+
+def reset_ml_cache() -> None:
+    """Reinicia o cache singleton do modelo (útil para testes)."""
+    global _ml_bundle, _ml_load_attempted
+    _ml_bundle = None
+    _ml_load_attempted = False
+
+
+def get_ml_model_metrics() -> Optional[dict[str, Any]]:
+    """Retorna as métricas reais do modelo treinado a partir de model_metrics.json."""
+    if not _METRICS_PATH.exists():
+        return None
+    with _METRICS_PATH.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def predict_ml_flood_probability(
+    *,
+    chuva_atual_mm_h: float,
+    chuva_acumulada_3h_mm: float,
+    chuva_acumulada_24h_mm: float,
+    nivel_rio_pct: float,
+    distancia_rio_m: float,
+    altitude_m: float,
+    historico_defesa_civil: float,
+) -> Optional[tuple[float, str]]:
+    """Executa inferência ML (0-100%) e retorna (probabilidade, nome_modelo) ou None."""
+    bundle = _get_ml_bundle()
+    if not bundle:
+        return None
+    features = np.array([[
+        float(chuva_atual_mm_h),
+        float(chuva_acumulada_3h_mm),
+        float(chuva_acumulada_24h_mm),
+        float(nivel_rio_pct),
+        float(distancia_rio_m),
+        float(altitude_m),
+        float(historico_defesa_civil),
+    ]], dtype=np.float32)
+    prob = float(bundle["model"].predict_proba(features)[0][1]) * 100.0
+    return prob, str(bundle.get("model_name", "scikit-learn"))
 
 
 _weather_cache: dict[str, dict] = {}
@@ -267,19 +337,50 @@ def calculate_predictive_risk(
     *, rain_factor: float, river_factor: float, terrain_factor: float,
     historical_factor: float, current_rain_mm_h: float,
     accumulated_24h_mm: float,
+    chuva_3h_mm: Optional[float] = None,
+    nivel_rio_pct: Optional[float] = None,
+    distancia_rio_m: float = 500.0,
+    altitude_m: float = 730.0,
 ) -> dict:
-    """Aplica pesos 50/30/20 e a trava eliminatória de chuva."""
+    """Inferência híbrida: modelo ML treinado + trava física rain_risk_cap (com fallback 50/30/20)."""
     rain_score = _clamp(rain_factor)
     river_score = _clamp(river_factor)
     historical_score = _clamp(historical_factor)
     terrain_score = _clamp(terrain_factor)
     # Defesa Civil tem prioridade dentro da faixa conjunta de 20%.
     terrain_history_score = historical_score * 0.70 + terrain_score * 0.30
-    raw_risk = (
+
+    est_3h = float(chuva_3h_mm) if chuva_3h_mm is not None else max(
+        float(current_rain_mm_h or 0.0), float(accumulated_24h_mm or 0.0) * 0.35
+    )
+    est_river_pct = float(nivel_rio_pct) if nivel_rio_pct is not None else river_score
+
+    ml_pred = predict_ml_flood_probability(
+        chuva_atual_mm_h=max(0.0, float(current_rain_mm_h or 0.0)),
+        chuva_acumulada_3h_mm=max(0.0, est_3h),
+        chuva_acumulada_24h_mm=max(0.0, float(accumulated_24h_mm or 0.0)),
+        nivel_rio_pct=_clamp(est_river_pct),
+        distancia_rio_m=max(0.0, float(distancia_rio_m)),
+        altitude_m=float(altitude_m),
+        historico_defesa_civil=historical_score,
+    )
+
+    hydro_score = (
         rain_score * 0.50
         + river_score * 0.30
         + terrain_history_score * 0.20
     )
+
+    if ml_pred is not None:
+        ml_prob, model_name = ml_pred
+        # Combina 70% inferência ML calibrada + 30% severidade contínua para suavizar faixas intermediárias
+        raw_risk = ml_prob * 0.70 + hydro_score * 0.30
+        motor = "ml_hibrido"
+    else:
+        raw_risk = hydro_score
+        model_name = "deterministico_50_30_20"
+        motor = "deterministico_fallback"
+
     cap = rain_risk_cap(current_rain_mm_h, accumulated_24h_mm)
     final_risk = round(min(raw_risk, cap), 1)
 
@@ -301,6 +402,8 @@ def calculate_predictive_risk(
     return {
         "nivel_risco": level,
         "probabilidade": final_risk,
+        "motor": motor,
+        "modelo_ml": model_name,
         "fatores": {
             "chuva": rain_score,
             "historico_defesa_civil": historical_score,
@@ -354,9 +457,27 @@ def calculate_flood_risk(
 
 
 def update_all_zones_risk(db: Session) -> None:
+    """Atualiza risco de todas as zonas usando o clima atual da Open-Meteo + modelo ML."""
+    current_rain = 0.0
+    acc_24h = 0.0
+    try:
+        weather = fetch_open_meteo_forecast(-23.5505, -46.6333)
+        if weather.get("source") == "open-meteo":
+            current_rain = float(weather.get("current_rain_mm_h") or 0.0)
+            acc_24h = float(weather.get("daily_precipitation_sum") or 0.0)
+    except Exception:
+        pass
+
+    rain_factor = _clamp((current_rain / 25.0) * 60.0 + (acc_24h / 60.0) * 40.0)
     zones = db.query(RiskZone).all()
     for zone in zones:
-        risk_data = calculate_flood_risk(zone, db)
+        risk_data = calculate_flood_risk(
+            zone,
+            db,
+            current_rain_mm_h=current_rain,
+            accumulated_24h_mm=acc_24h,
+            rain_factor=rain_factor,
+        )
         zone.nivel_risco = risk_data["nivel_risco"]
         zone.probabilidade_enchente = risk_data["probabilidade"]
         zone.ultima_atualizacao = datetime.now(timezone.utc)
