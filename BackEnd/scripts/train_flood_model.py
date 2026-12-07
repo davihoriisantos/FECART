@@ -151,19 +151,22 @@ def extract_feature_importance(name: str, model: Any) -> dict[str, float]:
 def train_and_evaluate() -> None:
     X, y, years = load_dataset()
 
-    # Split temporal estrito
-    mask_sel_train = years <= 2023
-    mask_sel_val = years == 2024
-    mask_full_train = years <= 2024
-    mask_test = years == 2025
+    # Split temporal estrito dinâmico (sempre testa no ano mais recente disponível)
+    max_year = int(years.max())
+    val_year = max_year - 1
+    mask_sel_train = years < val_year
+    mask_sel_val = years == val_year
+    mask_full_train = years < max_year
+    mask_test = years == max_year
 
     X_sel_tr, y_sel_tr = X[mask_sel_train], y[mask_sel_train]
     X_sel_val, y_sel_val = X[mask_sel_val], y[mask_sel_val]
     X_tr, y_tr = X[mask_full_train], y[mask_full_train]
     X_te, y_te = X[mask_test], y[mask_test]
 
-    print(f"[split] Treino (2022-2024): {len(y_tr)} linhas ({int(y_tr.sum())} alagamentos)")
-    print(f"[split] Teste out-of-time (2025): {len(y_te)} linhas ({int(y_te.sum())} alagamentos)")
+    min_year = int(years.min())
+    print(f"[split] Treino ({min_year}-{val_year}): {len(y_tr)} linhas ({int(y_tr.sum())} alagamentos)")
+    print(f"[split] Teste out-of-time ({max_year}): {len(y_te)} linhas ({int(y_te.sum())} alagamentos)")
 
     candidates = build_candidates()
     results = []
@@ -214,6 +217,23 @@ def train_and_evaluate() -> None:
     test_auc = roc_auc_score(y_te, test_probs)
     cm = confusion_matrix(y_te, test_preds).tolist()
 
+    # 3) Quality Gate (Anti-Esquecimento Catastrófico / Champion vs. Challenger)
+    # Impede que um retreinamento com dados ruins ou ruidosos degrade o modelo em produção.
+    if MODEL_PATH.exists() and METRICS_PATH.exists():
+        try:
+            with METRICS_PATH.open("r", encoding="utf-8") as f:
+                champion = json.load(f)
+            champ_metrics = champion.get("metricas_teste_2025") or {}
+            champ_f2 = float(champ_metrics.get("f2_score") or 0.0)
+            if test_recall < 0.80 or test_auc < 0.95 or (champ_f2 > 0 and test_f2 < champ_f2 * 0.95):
+                print(
+                    f"[QUALITY GATE BLOQUEADO] Challenger (Recall={test_recall:.4f}, F2={test_f2:.4f}, AUC={test_auc:.4f}) "
+                    f"ficou abaixo do Champion atual (F2={champ_f2:.4f}). Mantendo modelo atual seguro!"
+                )
+                return
+        except Exception:
+            pass
+
     # Mede latência de inferência de 1 ponto
     sample = X_te[:1]
     t0 = time.perf_counter()
@@ -235,7 +255,8 @@ def train_and_evaluate() -> None:
     metrics_payload = {
         "modelo": best_name,
         "threshold_calibrado": float(best_thr),
-        "validacao": "Temporal Out-of-Time (Treino: 2022-2024 | Teste: 2025)",
+        "validacao": f"Temporal Out-of-Time (Treino: {min_year}-{val_year} | Teste: {max_year})",
+        "ano_teste": max_year,
         "dataset_total_linhas": int(len(y)),
         "treino_linhas": int(len(y_tr)),
         "teste_linhas": int(len(y_te)),

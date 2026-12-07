@@ -9,7 +9,9 @@ baseados em critérios físicos não lineares (sem usar a fórmula linear 50/30/
 
 from __future__ import annotations
 
+import argparse
 import csv
+from datetime import datetime, timedelta, timezone
 import json
 import math
 import sys
@@ -38,24 +40,27 @@ OPEN_METEO_CACHE_PATH = DATA_DIR / "open_meteo_cache.json"
 HYDROGRAPHY_PATH = DATA_DIR / "sp_hydrography_highres.json"
 OUTPUT_CSV_PATH = DATA_DIR / "flood_training_dataset.csv"
 
-ARCHIVE_URL = (
-    "https://archive-api.open-meteo.com/v1/archive"
-    "?latitude=-23.5505&longitude=-46.6333"
-    "&start_date=2022-01-01&end_date=2025-12-31"
-    "&hourly=precipitation,rain"
-    "&timezone=America%2FSao_Paulo"
-)
+def _build_archive_url() -> str:
+    end_date = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
+    return (
+        "https://archive-api.open-meteo.com/v1/archive"
+        "?latitude=-23.5505&longitude=-46.6333"
+        f"&start_date=2022-01-01&end_date={end_date}"
+        "&hourly=precipitation,rain"
+        "&timezone=America%2FSao_Paulo"
+    )
 
 
-def fetch_or_load_open_meteo_history() -> dict[str, Any]:
+def fetch_or_load_open_meteo_history(refresh: bool = False) -> dict[str, Any]:
     """Busca dados históricos da Open-Meteo Archive API ou carrega do cache local."""
-    if OPEN_METEO_CACHE_PATH.exists():
+    if OPEN_METEO_CACHE_PATH.exists() and not refresh:
         print(f"[cache] Carregando Open-Meteo Archive de {OPEN_METEO_CACHE_PATH}")
         with OPEN_METEO_CACHE_PATH.open("r", encoding="utf-8") as f:
             return json.load(f)
 
-    print("[http] Baixando histórico 2022-2025 da Open-Meteo Archive API...")
-    resp = requests.get(ARCHIVE_URL, timeout=45, verify=False)
+    url = _build_archive_url()
+    print(f"[http] Baixando histórico atualizado da Open-Meteo Archive API ({url})...")
+    resp = requests.get(url, timeout=60, verify=False)
     resp.raise_for_status()
     payload = resp.json()
 
@@ -185,9 +190,9 @@ def physical_flood_label(
     return 1 if effective_pressure >= 16.5 else 0
 
 
-def build_dataset() -> None:
+def build_dataset(refresh: bool = False) -> None:
     rng = np.random.default_rng(seed=42)
-    weather = fetch_or_load_open_meteo_history()
+    weather = fetch_or_load_open_meteo_history(refresh=refresh)
     zones = load_zones_with_geo()
     print(f"[zones] {len(zones)} zonas de São Paulo carregadas.")
 
@@ -299,4 +304,7 @@ def build_dataset() -> None:
 if __name__ == "__main__":
     import urllib3
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-    build_dataset()
+    parser = argparse.ArgumentParser(description="Gera dataset histórico de alagamentos de SP.")
+    parser.add_argument("--refresh", action="store_true", help="Ignora o cache local e baixa dados até a data atual.")
+    args = parser.parse_args()
+    build_dataset(refresh=args.refresh)
