@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, case
 from datetime import datetime, timezone
 from ..database import get_db
 from ..models.sensor import Sensor
@@ -12,18 +12,22 @@ router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
 @router.get("/stats")
 def get_stats(db: Session = Depends(get_db)):
-    total_sensores = db.query(Sensor).count()
-    sensores_ativos = db.query(Sensor).filter(Sensor.status == 'ativo').count()
-    total_alertas_ativos = db.query(Alert).filter(Alert.ativo == True).count()
-    zonas_criticas = db.query(RiskZone).filter(RiskZone.nivel_risco == 'critico').count()
-    zonas_alerta = db.query(RiskZone).filter(RiskZone.nivel_risco == 'alto').count()
+    total_sensores, sensores_ativos = db.query(
+        func.count(Sensor.id),
+        func.coalesce(func.sum(case((Sensor.status == 'ativo', 1), else_=0)), 0),
+    ).one()
+    total_alertas_ativos = db.query(func.count(Alert.id)).filter(Alert.ativo == True).scalar() or 0
+    zonas_criticas, zonas_alerta = db.query(
+        func.coalesce(func.sum(case((RiskZone.nivel_risco == 'critico', 1), else_=0)), 0),
+        func.coalesce(func.sum(case((RiskZone.nivel_risco == 'alto', 1), else_=0)), 0),
+    ).one()
     
     return {
-        "total_sensores": total_sensores,
-        "sensores_ativos": sensores_ativos,
-        "total_alertas_ativos": total_alertas_ativos,
-        "zonas_criticas": zonas_criticas,
-        "zonas_alerta": zonas_alerta,
+        "total_sensores": int(total_sensores or 0),
+        "sensores_ativos": int(sensores_ativos or 0),
+        "total_alertas_ativos": int(total_alertas_ativos),
+        "zonas_criticas": int(zonas_criticas or 0),
+        "zonas_alerta": int(zonas_alerta or 0),
         "ultima_atualizacao": datetime.now(timezone.utc).isoformat()
     }
 

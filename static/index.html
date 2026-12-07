@@ -4,9 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>FloodGuard AI - Inteligência Artificial para Salvar Vidas em Enchentes</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net">
+    <link rel="preconnect" href="https://api.open-meteo.com">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap">
     <link rel="stylesheet" href="/static/css/styles.css?v=20261006-v6">
-    <!-- Chart.js via CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
     <script src="/static/js/splash.js?v=20260916-entry-only"></script>
 </head>
 <body>
@@ -94,7 +97,7 @@
                     
                     <div class="logo-card-glow" id="hero-logo-card">
                         <div class="logo-image-box">
-                            <img src="/static/img/logo.jpg" alt="FloodGuard AI Logo">
+                            <img src="/static/img/logo.jpg" alt="FloodGuard AI Logo" fetchpriority="high" decoding="async">
                         </div>
                         <div class="logo-status-tag">
                             <span style="color: var(--accent-cyan); display: inline-flex; align-items: center; gap: 6px;">
@@ -506,6 +509,7 @@
         </section>
     </main>
 
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
     <script src="/static/js/openmeteo.js"></script>
     <script src="/static/js/dashboard_home.js?v=20261006-v1"></script>
     <script>

@@ -21,4 +21,10 @@ if __name__ == "__main__":
     print("Documentacao da API (Swagger): http://localhost:8000/docs")
     print("=" * 60)
 
-    uvicorn.run("BackEnd.app.main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run(
+        "BackEnd.app.main:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=True,
+        reload_dirs=[os.path.join(current_dir, "BackEnd", "app"), os.path.join(current_dir, "static")],
+    )
