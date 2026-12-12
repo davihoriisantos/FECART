@@ -3186,8 +3186,6 @@ function createMapLayerSwitcher(streetLayer, satelliteLayer) {
     switcher.innerHTML = `
         <button type="button" class="map-layer-option active" data-layer="map" aria-pressed="true">🗺️ Mapa</button>
         <button type="button" class="map-layer-option" data-layer="satellite" aria-pressed="false">🛰️ Satélite</button>
-        <button type="button" class="map-layer-option" data-layer="radar" aria-pressed="false" title="Radar de chuva animado ao vivo da Grande SP">🌧️ Radar Chuva</button>
-        <button type="button" class="map-layer-option" data-layer="heat" aria-pressed="false" title="Destacar manchas térmicas das áreas de risco de SP">🔥 Zonas de Risco</button>
     `;
 
     L.DomEvent.disableClickPropagation(switcher);
@@ -3220,24 +3218,6 @@ function createMapLayerSwitcher(streetLayer, satelliteLayer) {
                 if (!map.hasLayer(satelliteLayer)) satelliteLayer.addTo(map);
                 button.classList.add('active');
                 switcher.querySelector('[data-layer="map"]')?.classList.remove('active');
-            } else if (layer === 'radar') {
-                const isActive = button.classList.contains('active-radar');
-                if (isActive) {
-                    button.classList.remove('active-radar');
-                    toggleRadarLayer(false);
-                } else {
-                    button.classList.add('active-radar');
-                    toggleRadarLayer(true);
-                }
-            } else if (layer === 'heat') {
-                const isActive = button.classList.contains('active-heat');
-                if (isActive) {
-                    button.classList.remove('active-heat');
-                    toggleRiskHeatLayer(false);
-                } else {
-                    button.classList.add('active-heat');
-                    toggleRiskHeatLayer(true);
-                }
             }
         });
     });
