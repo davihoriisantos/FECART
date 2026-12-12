@@ -1694,7 +1694,7 @@ async function analyzePoint(lat, lon, nome, bairro = "São Paulo - SP", alt = nu
             const mlRes = await fetch('/api/dashboard/predict', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                signal: AbortSignal.timeout(1500),
+                signal: AbortSignal.timeout(5000),
                 body: JSON.stringify({
                     current_rain_mm_h: Number(analysis.currentRain || 0),
                     accumulated_24h_mm: Number(analysis.acc24h || 0),

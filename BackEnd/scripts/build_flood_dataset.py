@@ -33,6 +33,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.database import SessionLocal, Base, engine
+from app.models.confirmation import Confirmation
 from app.models.zone import RiskZone
 from app.seed_data import seed_database
 
@@ -121,6 +122,7 @@ def load_zones_with_geo() -> list[dict[str, Any]]:
             dist_m = min((pt_metric.distance(line) for line in metric_lines), default=1500.0)
             alt_m = estimate_sp_altitude(z.latitude_centro, z.longitude_centro, dist_m)
             result.append({
+                "id": z.id,
                 "nome": z.nome,
                 "lat": z.latitude_centro,
                 "lon": z.longitude_centro,
@@ -131,6 +133,45 @@ def load_zones_with_geo() -> list[dict[str, Any]]:
         return result
     finally:
         db.close()
+
+
+def load_real_confirmations(zones: list[dict[str, Any]]) -> set[tuple[str, int]]:
+    """Carrega confirmações reais de alagamento do banco como pares (hora_sp, zone_id)."""
+    confirmed_events: set[tuple[str, int]] = set()
+    if not zones:
+        return confirmed_events
+
+    sp_tz = timezone(timedelta(hours=-3))
+    db = SessionLocal()
+    try:
+        rows = db.query(Confirmation).all()
+        for row in rows:
+            if not row.timestamp:
+                continue
+            ts = row.timestamp
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            hour_key = ts.astimezone(sp_tz).strftime("%Y-%m-%dT%H:00")
+
+            # Mapeia point_id (ex: "12" ou "dc_002") para uma zona conhecida
+            pid = str(row.point_id or "").strip()
+            zone_id = None
+            if pid.isdigit():
+                candidate_id = int(pid)
+                if any(z["id"] == candidate_id for z in zones):
+                    zone_id = candidate_id
+            elif pid.startswith("dc_") and pid[3:].isdigit():
+                idx = int(pid[3:]) - 1
+                if 0 <= idx < len(zones):
+                    zone_id = zones[idx]["id"]
+
+            if zone_id is not None:
+                confirmed_events.add((hour_key, zone_id))
+    except Exception as exc:
+        print(f"[warn] Não foi possível ler confirmações reais do banco: {exc}")
+    finally:
+        db.close()
+    return confirmed_events
 
 
 def physical_flood_label(
@@ -194,7 +235,9 @@ def build_dataset(refresh: bool = False) -> None:
     rng = np.random.default_rng(seed=42)
     weather = fetch_or_load_open_meteo_history(refresh=refresh)
     zones = load_zones_with_geo()
-    print(f"[zones] {len(zones)} zonas de São Paulo carregadas.")
+    confirmed_events = load_real_confirmations(zones)
+    confirmed_hours = {h for h, _ in confirmed_events}
+    print(f"[zones] {len(zones)} zonas carregadas | {len(confirmed_events)} confirmações reais mapeadas.")
 
     hourly = weather.get("hourly") or {}
     times: list[str] = hourly.get("time", [])
@@ -214,7 +257,7 @@ def build_dataset(refresh: bool = False) -> None:
     # mais uma amostra estratificada de horas secas para equilibrar o histórico sem inflar o CSV
     wet_indices = [
         i for i in range(24, n_hours)
-        if precip_arr[i] >= 0.2 or acc_3h[i - 2] >= 1.5 or acc_24h[i - 24] >= 10.0
+        if precip_arr[i] >= 0.2 or acc_3h[i - 2] >= 1.5 or acc_24h[i - 24] >= 10.0 or times[i] in confirmed_hours
     ]
     dry_indices = [i for i in range(24, n_hours) if i not in set(wet_indices)]
     sampled_dry = rng.choice(dry_indices, size=min(len(dry_indices), len(wet_indices) // 2), replace=False)
@@ -231,7 +274,7 @@ def build_dataset(refresh: bool = False) -> None:
         c_24h = round(float(acc_24h[idx - 24]), 2)
 
         # Para cada hora selecionada, amostra um subconjunto de zonas (todas nas tempestades, 6 nas horas normais)
-        if c_atual >= 5.0 or c_24h >= 25.0:
+        if c_atual >= 5.0 or c_24h >= 25.0 or ts in confirmed_hours:
             chosen_zones = zones
         else:
             z_idx = rng.choice(len(zones), size=min(6, len(zones)), replace=False)
@@ -243,16 +286,19 @@ def build_dataset(refresh: bool = False) -> None:
             runoff_rise = min(65.0, c_24h * 0.72 + c_3h * 0.85)
             river_pct = float(np.clip(base_river + runoff_rise + rng.normal(0.0, 4.5), 10.0, 100.0))
 
-            label = physical_flood_label(
-                chuva_atual=c_atual,
-                chuva_3h=c_3h,
-                chuva_24h=c_24h,
-                nivel_rio_pct=river_pct,
-                dist_rio_m=z["distancia_rio_m"],
-                altitude_m=z["altitude_m"],
-                historico_dc=z["historico_defesa_civil"],
-                rng=rng,
-            )
+            if (ts, z["id"]) in confirmed_events:
+                label = 1
+            else:
+                label = physical_flood_label(
+                    chuva_atual=c_atual,
+                    chuva_3h=c_3h,
+                    chuva_24h=c_24h,
+                    nivel_rio_pct=river_pct,
+                    dist_rio_m=z["distancia_rio_m"],
+                    altitude_m=z["altitude_m"],
+                    historico_dc=z["historico_defesa_civil"],
+                    rng=rng,
+                )
 
             rows.append([
                 ts,
