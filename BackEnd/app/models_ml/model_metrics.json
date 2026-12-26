@@ -1,18 +1,18 @@
 {
   "modelo": "LogisticRegression",
-  "threshold_calibrado": 0.15,
+  "threshold_calibrado": 0.17,
   "validacao": "Temporal Out-of-Time (Treino: 2022-2025 | Teste: 2026)",
   "ano_teste": 2026,
-  "dataset_total_linhas": 129957,
-  "treino_linhas": 96789,
-  "teste_linhas": 33168,
+  "dataset_total_linhas": 129975,
+  "treino_linhas": 96633,
+  "teste_linhas": 33342,
   "metricas_teste_2025": {
-    "acuracia": 0.9971,
-    "recall": 0.9655,
-    "precisao": 0.7434,
-    "f1_score": 0.84,
-    "f2_score": 0.9111,
-    "roc_auc": 0.9945
+    "acuracia": 0.9972,
+    "recall": 0.9349,
+    "precisao": 0.7601,
+    "f1_score": 0.8385,
+    "f2_score": 0.8938,
+    "roc_auc": 0.9946
   },
   "matriz_confusao": {
     "labels": [
@@ -21,25 +21,25 @@
     ],
     "matrix": [
       [
-        32820,
-        87
+        33004,
+        77
       ],
       [
-        9,
-        252
+        17,
+        244
       ]
     ]
   },
   "importancia_variaveis_pct": {
-    "altitude_m": 20.66,
-    "chuva_acumulada_3h_mm": 18.55,
-    "chuva_atual_mm_h": 18.06,
-    "chuva_acumulada_24h_mm": 17.2,
-    "nivel_rio_pct": 16.13,
-    "historico_defesa_civil": 6.75,
-    "distancia_rio_m": 2.65
+    "altitude_m": 22.76,
+    "chuva_acumulada_3h_mm": 19.36,
+    "chuva_atual_mm_h": 17.51,
+    "nivel_rio_pct": 16.66,
+    "chuva_acumulada_24h_mm": 16.63,
+    "historico_defesa_civil": 5.46,
+    "distancia_rio_m": 1.62
   },
   "artefato_mb": 0.0019,
-  "latencia_inferencia_ms": 1.604,
-  "treinado_em": "2026-12-25T09:42:56.505624+00:00"
+  "latencia_inferencia_ms": 3.003,
+  "treinado_em": "2026-12-26T09:16:17.550208+00:00"
 }
